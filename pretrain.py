@@ -130,7 +130,11 @@ def create_model(config: PretrainConfig, train_metadata: PuzzleDatasetMetadata, 
     with torch.device("cuda"):
         model: nn.Module = model_cls(model_cfg)
         print(model)
-        model = loss_head_cls(model, **config.arch.loss.__pydantic_extra__)  # type: ignore
+
+        loss_kwargs = dict(config.arch.loss.__pydantic_extra__)     # type: ignore
+        loss_kwargs["data_path"] = config.data_paths[0] if config.data_paths else None
+        model = loss_head_cls(model, **loss_kwargs)
+
         if "DISABLE_COMPILE" not in os.environ:
             model = torch.compile(model)  # type: ignore
 
