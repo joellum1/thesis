@@ -6,6 +6,6 @@ data/
 checkpoints/
 outputs/
 wandb/
-*.0[0-9]*
+*.o[0-9]*
 
 *.kman.restech.unsw.edu.au.*
