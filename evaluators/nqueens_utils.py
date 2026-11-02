@@ -7,7 +7,7 @@ Encoding (based on build_nqueens_dataset.py):
 """
 import numpy as np
 import torch
-from common import Token
+from dataset.common import Token
 
 def verify_nqueens(prediction, n=None):
     """Check if prediction is a valid N-Queens solution.
