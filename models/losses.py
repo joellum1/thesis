@@ -77,7 +77,7 @@ class ACTLossHead(nn.Module):
                 # Any valid board is still counted as correct even if it is not the stored label
                 from evaluators.nqueens_utils import batch_verify_nqueens
                 inputs = new_carry.current_data["inputs"]
-                seq_is_correct = batch_verify_nqueens(inputs, outputs)
+                seq_is_correct = batch_verify_nqueens(inputs, preds)
             
             # Metrics (halted)
             valid_metrics = new_carry.halted & (loss_counts > 0)
