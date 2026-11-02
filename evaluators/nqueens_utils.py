@@ -7,14 +7,7 @@ Encoding (based on build_nqueens_dataset.py):
 """
 import numpy as np
 import torch
-from enum import IntEnum
-
-
-class Token(IntEnum):
-    PAD = 0
-    EMPTY = 1
-    QUEEN = 2
-
+from common import Token
 
 def verify_nqueens(prediction, n=None):
     """Check if prediction is a valid N-Queens solution.

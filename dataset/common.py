@@ -2,6 +2,13 @@ from typing import List, Optional
 
 import pydantic
 import numpy as np
+from enum import IntEnum
+
+
+class Token(IntEnum):
+    PAD = 0
+    EMPTY = 1
+    QUEEN = 2
 
 
 # Global list mapping each dihedral transform id to its inverse.
