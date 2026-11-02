@@ -1,7 +1,11 @@
 .venv/
 .DS_Store
-*/__pycache__
+__pycache__
 
 data/
+checkpoints/
+outputs/
+wandb/
+*.0[0-9]*
 
 *.kman.restech.unsw.edu.au.*
