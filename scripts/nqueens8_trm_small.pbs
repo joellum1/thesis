@@ -1,0 +1,22 @@
+#!/bin/bash
+#PBS -N nqueens8_test
+#PBS -l select=1:ncpus=4:ngpus=1:mem=32gb
+#PBS -l walltime=02:00:00
+#PBS -j oe
+
+cd $PBS_O_WORKDIR
+module load python/3.11.3 cuda/2.14.1
+source .venv/bin/activate
+
+python pretrain.py \
+arch=trm \
+seed=42 \
+global_batch_size=768 \
+data_paths="[data/nqueens-8]" \
+evaluators="[]" \
+epochs=500 eval_interval=100 \
+lr=1e-4 puzzle_emb_lr=1e-4 weight_decay=1.0 puzzle_emb_weight_decay=1.0 \
+arch.L_layers=2 \
+arch.H_cycles=3 arch.L_cycles=4 \
++run_name=trm_nqueens_8_test ema=True \
+checkpoint_every_eval=True
