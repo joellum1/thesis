@@ -1,7 +1,7 @@
 #!/bin/bash
 #PBS -N nqueens16_trm
 #PBS -l select=1:ncpus=4:ngpus=1:mem=32gb
-#PBS -l walltime=12:00:00
+#PBS -l walltime=7:00:00
 #PBS -j oe
 
 cd $PBS_O_WORKDIR
