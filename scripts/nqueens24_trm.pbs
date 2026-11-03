@@ -1,6 +1,6 @@
 #!/bin/bash
 #PBS -N nqueens24_trm
-#PBS -l select=1:ncpus=4:ngpus=1:mem=46gb
+#PBS -l select=1:ncpus=4:ngpus=1:mem=46gb:gpu_model=H200
 #PBS -l walltime=8:00:00
 #PBS -j oe
 
