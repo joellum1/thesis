@@ -25,7 +25,7 @@ cli = ArgParser()
 
 
 class DataProcessConfig(BaseModel):
-    output_dir: str = "data/nqueens-hard-24"
+    output_dir: str = "data/nqueens-24"
     n: int = 24
     num_train: int = 1000
     num_test: int = 1000

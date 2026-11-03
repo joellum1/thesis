@@ -12,7 +12,7 @@ python pretrain.py \
 arch=trm \
 seed=42 \
 global_batch_size=384 \
-data_paths="[data/nqueens-hard-16]" \
+data_paths="[data/nqueens-16]" \
 evaluators="[]" \
 epochs=2400 eval_interval=200 \
 lr=1e-4 puzzle_emb_lr=1e-4 weight_decay=1.0 puzzle_emb_weight_decay=1.0 \
