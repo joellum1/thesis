@@ -1,5 +1,5 @@
 #!/bin/bash
-#PBS -N nqueens30_trm
+#PBS -N nqueens30_trm_small
 #PBS -l select=1:ncpus=4:ngpus=1:mem=46gb
 #PBS -l walltime=12:00:00
 #PBS -j oe
@@ -21,7 +21,7 @@ epochs=400 eval_interval=40 \
 lr=1e-4 puzzle_emb_lr=1e-4 weight_decay=1.0 puzzle_emb_weight_decay=1.0 \
 arch.L_layers=2 \
 arch.H_cycles=3 arch.L_cycles=4 \
-+run_name=trm_nqueens_30 ema=True \
++run_name=trm_nqueens_30_small ema=True \
 checkpoint_every_eval=True
 
 kill $SMI_PID
