@@ -11,5 +11,5 @@ source .venv/bin/activate
 for run in Nqueens-16-ACT-torch/trm_nqueens16 Nqueens-24-ACT-torch/trm_nqueens_24 Nqueens-30-ACT-torch/trm_nqueens_30; do
     checkpoint=$(ls -v checkpoints/$run/step_* | grep -E 'step_[0-9]+$' | tail -1)
     echo "=== $checkpoint"
-    python -m scripts.check_nqueens_decoding --checkpoint $checkpoint
+    python -m scripts.check_nqueens --checkpoint $checkpoint
 done
