@@ -17,7 +17,7 @@ import numpy as np
 import torch
 
 from dataset.common import Token
-from evaluators.nqueens_utils import batch_verify_nqueens
+from evaluators.nqueens_utils import batch_verify_nqueens, decode_rows, rows_to_fill
 from scripts.analyse_nqueens import load_model
 
 
@@ -62,23 +62,6 @@ def legal_cells(inputs, n):
     return (~taken(cols, n)[:, cols]
             & ~taken(diagonal, 2 * n - 1)[:, diagonal]
             & ~taken(anti_diagonal, 2 * n - 1)[:, anti_diagonal])
-
-
-def rows_to_fill(inputs, n):
-    """True for rows without a given queen, shape (puzzles, n)."""
-    return ~(inputs == Token.QUEEN).reshape(-1, n, n).any(-1)
-
-
-def decode_rows(inputs, scores, n, allowed=None):
-    """Keeps the given queens and puts one queen in every other row, in its highest-scoring column."""
-    scores = scores.reshape(-1, n, n)
-    if allowed is not None:
-        scores = np.where(allowed, scores, -np.inf)
-
-    board = inputs.reshape(-1, n, n).copy()
-    puzzle, row = np.nonzero(rows_to_fill(inputs, n))
-    board[puzzle, row, scores.argmax(-1)[puzzle, row]] = Token.QUEEN
-    return board.reshape(len(inputs), -1)
 
 
 def correct_rows(inputs, predictions, labels, n):

@@ -9,6 +9,24 @@ import numpy as np
 import torch
 from dataset.common import Token
 
+
+def rows_to_fill(inputs, n):
+    """True for rows without a given queen, shape (puzzles, n)."""
+    return ~(inputs == Token.QUEEN).reshape(-1, n, n).any(-1)
+
+
+def decode_rows(inputs, scores, n, allowed=None):
+    """Keeps the given queens and puts one queen in every other row, in its highest-scoring column."""
+    scores = scores.reshape(-1, n, n)
+    if allowed is not None:
+        scores = np.where(allowed, scores, -np.inf)
+
+    board = inputs.reshape(-1, n, n).copy()
+    puzzle, row = np.nonzero(rows_to_fill(inputs, n))
+    board[puzzle, row, scores.argmax(-1)[puzzle, row]] = Token.QUEEN
+    return board.reshape(len(inputs), -1)
+
+
 def verify_nqueens(prediction, n=None):
     """Check if prediction is a valid N-Queens solution.
     

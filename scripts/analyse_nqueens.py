@@ -17,7 +17,8 @@ import numpy as np
 import torch
 import yaml
 
-from evaluators.nqueens_utils import batch_verify_nqueens
+from dataset.common import Token
+from evaluators.nqueens_utils import batch_verify_nqueens, decode_rows
 from utils.functions import load_model_class
 
 
@@ -73,8 +74,13 @@ def load_model(checkpoint_path, device):
 
 
 @torch.inference_mode()
-def predict_at_steps(model, inputs, steps, device):
-    """Returns {step: predictions}, running the recursion once up to the largest step."""
+def predict_at_steps(model, inputs, steps, device, reading="cell"):
+    """
+    Returns {step: predictions}, running the recursion once up to the largest step.
+
+    reading="cell" takes most likely token in each cell
+    reading="row" puts a queen in each row without one (in its most likely column)
+    """
     batch = {
         "inputs": torch.from_numpy(inputs).to(device),
         "puzzle_identifiers": torch.zeros(len(inputs), dtype=torch.int32, device=device),
@@ -86,16 +92,20 @@ def predict_at_steps(model, inputs, steps, device):
     for step in range(1, max(steps) + 1):
         carry, logits, _ = model.inner(carry, batch)
         if step in steps:
-            predictions[step] = logits.argmax(-1).to(torch.int32).cpu().numpy()
+            if reading == "row":
+                queen_score = (logits[..., Token.QUEEN] - logits[..., Token.EMPTY]).float().cpu().numpy()
+                predictions[step] = decode_rows(inputs, queen_score, int(inputs.shape[1] ** 0.5))
+            else:
+                predictions[step] = logits.argmax(-1).to(torch.int32).cpu().numpy()
     return predictions
 
 
-def score(model, inputs, steps, batch_size, device):
+def score(model, inputs, steps, batch_size, device, reading):
     """valid[i, j] is True if puzzle i is solved after steps[j] recursion steps."""
     valid = np.zeros((len(inputs), len(steps)), dtype=bool)
     for start in range(0, len(inputs), batch_size):
         batch = inputs[start:start + batch_size]
-        predictions = predict_at_steps(model, batch, steps, device)
+        predictions = predict_at_steps(model, batch, steps, device, reading)
         for j, step in enumerate(steps):
             valid[start:start + len(batch), j] = batch_verify_nqueens(
                 torch.from_numpy(batch), torch.from_numpy(predictions[step])
@@ -108,6 +118,7 @@ def main():
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--steps", type=int, nargs="+", default=[1, 2, 4, 8, 16, 32, 64])
     parser.add_argument("--batch-size", type=int, default=100)
+    parser.add_argument("--reading", choices=["cell", "row"], default="cell")
     args = parser.parse_args()
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -116,12 +127,12 @@ def main():
     training_steps = config["arch"]["halt_max_steps"]
 
     inputs, groups = load_test_set(data_path)
-    valid = score(model, inputs, args.steps, args.batch_size, device)
+    valid = score(model, inputs, args.steps, args.batch_size, device, args.reading)
 
     # Table: one row per group, one column per step
     header = ["group", "puzzles"] + [f"step {s}" for s in args.steps]
     rows = [[name, int(mask.sum())] + [f"{rate:.3f}" for rate in valid[mask].mean(axis=0)] for name, mask in groups.items()]
-    print(f"Fraction of valid boards on {data_path} (trained with {training_steps} steps)\n")
+    print(f"Fraction of valid boards on {data_path}, {args.reading} reading (trained with {training_steps} steps)\n")
     print("".join(f"{h:>16}" for h in header))
     for row in rows:
         print("".join(f"{str(v):>16}" for v in row))
@@ -131,9 +142,10 @@ def main():
     print(f"Solved at some step but not at step {args.steps[-1]}: {solved_then_lost.mean():.3f}")
 
     # Save the table, the raw results and a plot next to the checkpoint
-    with open(f"{args.checkpoint}_analysis.csv", "w", newline="") as f:
+    out = f"{args.checkpoint}_analysis_{args.reading}"
+    with open(f"{out}.csv", "w", newline="") as f:
         csv.writer(f).writerows([header] + rows)
-    np.savez(f"{args.checkpoint}_analysis.npz", valid=valid, steps=np.array(args.steps), inputs=inputs)
+    np.savez(f"{args.checkpoint}.npz", valid=valid, steps=np.array(args.steps), inputs=inputs)
 
     fig, ax = plt.subplots(figsize=(6, 4))
     for name, mask in groups.items():
@@ -145,11 +157,11 @@ def main():
     ax.set_ylim(0, 1)
     ax.set_xlabel("Supervision steps")
     ax.set_ylabel("Fraction of valid boards")
-    ax.set_title(os.path.basename(data_path))
+    ax.set_title(f"{os.path.basename(data_path)}, {args.reading} reading")
     ax.legend(fontsize=8)
     fig.tight_layout()
-    fig.savefig(f"{args.checkpoint}_analysis.png", dpi=150)
-    print(f"\nSaved {args.checkpoint}_analysis.csv, .npz and .png")
+    fig.savefig(f"{out}.png", dpi=150)
+    print(f"\nSaved {out}.csv, .npz and .png")
 
 
 if __name__ == "__main__":
