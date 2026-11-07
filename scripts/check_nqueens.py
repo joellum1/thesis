@@ -30,8 +30,8 @@ def load_puzzles(data_path):
 
 @torch.inference_mode()
 def logits_at_step(model, inputs, step, batch_size, device):
-    """The model's output logits after 'step' recursion steps, shape (puzzles, cells, tokens)."""
-    all_logits = []
+    """The model's output logits (puzzles, cells, tokens) after 'step' recursion steps and its halt logits (puzzles,)."""
+    all_logits, all_halts = [], []
     for start in range(0, len(inputs), batch_size):
         batch_inputs = torch.from_numpy(inputs[start:start + batch_size]).to(device)
         batch = {
@@ -42,9 +42,10 @@ def logits_at_step(model, inputs, step, batch_size, device):
             carry = model.inner.reset_carry(torch.ones(len(batch_inputs), dtype=torch.bool), model.inner.empty_carry(len(batch_inputs)))
 
         for _ in range(step):
-            carry, logits, _ = model.inner(carry, batch)
+            carry, logits, (halt, _) = model.inner(carry, batch)
         all_logits.append(logits.float().cpu().numpy())
-    return np.concatenate(all_logits)
+        all_halts.append(halt.float().cpu().numpy())
+    return np.concatenate(all_logits), np.concatenate(all_halts)
 
 
 def legal_cells(inputs, n):
@@ -84,7 +85,7 @@ def main():
 
     inputs, labels = load_puzzles(data_path)
     n = int(len(inputs[0]) ** 0.5)
-    logits = logits_at_step(model, inputs, step, args.batch_size, device)
+    logits, _ = logits_at_step(model, inputs, step, args.batch_size, device)
 
     cell = logits.argmax(-1).astype(np.int32)
     queen_score = logits[..., Token.QUEEN] - logits[..., Token.EMPTY]
