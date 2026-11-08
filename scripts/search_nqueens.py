@@ -257,7 +257,7 @@ def main():
     parser.add_argument("--method", choices=["partial-check", "greedy", "beam"], required=True)
     parser.add_argument("--steps-per-run", type=int, nargs="+", default=[4, 8, 16])
     parser.add_argument("--width", type=int, nargs="+", default=[2, 4, 8])
-    parser.add_argument("--judge", default="path")
+    parser.add_argument("--judge", default="path", choices=["path", "halt score", "mean row confidence", "weakest row confidence", "rows the model fills", "added queens' score"])
     parser.add_argument("--batch-size", type=int, default=100)
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
