@@ -4,6 +4,7 @@ Search mechanism
 Methods
     partial-check: adds queen (either a correct one from stored solution or an incorrect one) and check whether model continues or halts on wrong queen
     greedy: adds queen to the row (without an existing queen) that it is most confident about
+    beam: keeps the best few boards per puzzle
 
 Usage:
     python -m scripts.search_nqueens --checkpoint checkpoints/<project>/<run>/step_N --method greedy
@@ -52,6 +53,32 @@ def add_wrong_queen(inputs, labels, rng):
     return boards
 
 
+def judges(inputs, boards, scores, halt):
+    """
+    Ways to rate a board from one model run, without any puzzle rules. Higher should mean the board can still be solved.
+
+    inputs: the original puzzles
+    boards: the same puzzles plus queens the search added
+    scores: queen scores (boards, n, n)
+    """
+    n = scores.shape[-1]
+    to_fill = rows_to_fill(boards, n)
+    num_to_fill = np.maximum(to_fill.sum(-1), 1)
+
+    # How sure the model is of its top column in each row (log of its share in a softmax over the row)
+    top = scores.max(-1, keepdims=True)
+    row_confidence = -np.log(np.exp(scores - top).sum(-1))
+    added = (boards != inputs).reshape(-1, n, n)
+
+    return {
+        "halt score": halt,
+        "mean row confidence": (row_confidence * to_fill).sum(-1) / num_to_fill,
+        "weakest row confidence": np.where(to_fill, row_confidence, np.inf).min(-1),
+        "rows the model fills": ((top[..., 0] > 0) & to_fill).sum(-1) / num_to_fill,
+        "added queens' score": np.where(added, scores, np.inf).reshape(len(boards), -1).min(-1),
+    }
+
+
 def check_partial_boards(model, data_path, steps_list, batch_size, device, rng):
     inputs, labels = load_puzzles(data_path)
     n = int(inputs.shape[1] ** 0.5)
@@ -60,22 +87,32 @@ def check_partial_boards(model, data_path, steps_list, batch_size, device, rng):
     boards = {}
     for fraction in (0, 0.25, 0.5, 0.75):
         boards[f"{fraction:.0%} of missing queens added"] = add_right_queens(inputs, labels, np.round(fraction * missing).astype(int), rng)
-    boards["1 right queen added"] = add_right_queens(inputs, labels, np.ones_like(missing), rng)
-    boards["1 wrong queen added"] = add_wrong_queen(inputs, labels, rng)
+
+    # Pairs with the same number of added queens, where only the last queen differs: right or wrong
+    depths = {"1 queen": np.ones_like(missing), "25% of queens": np.maximum(1, np.round(0.25 * missing)).astype(int)}
+    for depth, how_many in depths.items():
+        boards[f"{depth}, all right"] = add_right_queens(inputs, labels, how_many, rng)
+        boards[f"{depth}, last wrong"] = add_wrong_queen(add_right_queens(inputs, labels, how_many - 1, rng), labels, rng)
 
     for steps in steps_list:
         print(f"\n{data_path}, {len(inputs)} test puzzles, {steps} steps per run (row reading)")
         print(f"{'board':<32}{'solved':>10}{'halt > 0':>12}")
-        halts = {}
+        judged = {}
         for name, board in boards.items():
-            scores, halts[name] = queen_scores(model, board, steps, batch_size, device)
+            scores, halt = queen_scores(model, board, steps, batch_size, device)
             rate = solved(inputs, decode_rows(board, scores, n)).mean()
-            print(f"{name:<32}{rate:>10.3f}{(halts[name] > 0).mean():>12.3f}")
+            print(f"{name:<32}{rate:>10.3f}{(halt > 0).mean():>12.3f}")
+            judged[name] = judges(inputs, board, scores, halt)
 
-        # Same puzzle, same number of queens: does the halt score drop when the added queen is wrong? Ties count half.
-        right, wrong = halts["1 right queen added"], halts["1 wrong queen added"]
-        higher = ((right > wrong) + 0.5 * (right == wrong)).mean()
-        print(f"Halt score higher with the right queen than with the wrong one: {higher:.3f} (0.5 = can't tell)")
+        # Same puzzle, same number of queens: how often does each judge rate the right board higher? Ties count half.
+        print(f"\n{'right board rated higher by':<32}" + "".join(f"{depth:>16}" for depth in depths))
+        for judge in next(iter(judged.values())):
+            shares = []
+            for depth in depths:
+                right, wrong = judged[f"{depth}, all right"][judge], judged[f"{depth}, last wrong"][judge]
+                shares.append(((right > wrong) + 0.5 * (right == wrong)).mean())
+            print(f"{judge:<32}" + "".join(f"{share:>16.3f}" for share in shares))
+        print("(0.5 = can't tell, 1.0 = always picks the right board)")
 
 
 def greedy(model, inputs, steps_per_run, batch_size, device, rng=None):
@@ -103,36 +140,124 @@ def greedy(model, inputs, steps_per_run, batch_size, device, rng=None):
         boards[active, scores.reshape(len(active), -1).argmax(-1)] = Token.QUEEN
 
 
+def beam(model, inputs, width, steps_per_run, batch_size, device, judge="path"):
+    """
+    Keeps the 'width' number of best boards per puzzle. Each round, every board offers its 'width' highest-scoring cells
+    (in rows without a queen) and the best 'width' of the new boards are kept.
+
+    judge="path": rates a board by the summed log-probability of the queens the search added
+    judge from judges(): runs the model on every new board and rates it by that judge
+
+    Returns the best board per puzzle, the final beam (puzzles, width, cells), which beam slots hold a board, 
+    and the recursion steps used on each puzzle.
+    """
+    n = int(inputs.shape[1] ** 0.5)
+    boards = np.repeat(inputs[:, None], width, 1)
+    values = np.full((len(inputs), width), -np.inf)
+    values[:, 0] = 0  # the beam starts with just the puzzle, the other slots are empty
+    scores = np.zeros((len(inputs), width, n, n), dtype=np.float32)
+    steps_used = np.zeros(len(inputs), dtype=np.int64)
+    first_round = True
+
+    while True:
+        # Every board of a puzzle has the same number of queens, so checking the first is enough
+        active = np.flatnonzero(rows_to_fill(boards[:, 0], n).any(-1))
+        if len(active) == 0:
+            best = boards[np.arange(len(inputs)), values.argmax(-1)]
+            return best, boards, values > -np.inf, steps_used
+
+        b, v = boards[active], values[active]
+        if judge == "path" or first_round:
+            alive = v > -np.inf
+            s = np.zeros((len(active), width, n, n), dtype=np.float32)
+            s[alive], _ = queen_scores(model, b[alive], steps_per_run, batch_size, device)
+            steps_used[active] += alive.sum(-1) * steps_per_run
+            scores[active] = s
+        first_round = False
+
+        # Each board offers its 'width' best cells, rated by log-probability over the cells it could fill
+        to_fill = rows_to_fill(b.reshape(-1, n * n), n).reshape(len(active), width, n, 1)
+        cell_scores = np.where(to_fill, scores[active], -np.inf).reshape(len(active), width, -1)
+        log_prob = torch.log_softmax(torch.from_numpy(cell_scores), -1).numpy()
+        cells = np.argsort(-cell_scores, -1, kind="stable")[..., :width]
+        new_values = (v[..., None] + np.take_along_axis(log_prob, cells, -1)).reshape(len(active), -1)
+        new_boards = np.repeat(b[:, :, None], width, 2)
+        np.put_along_axis(new_boards, cells[..., None], Token.QUEEN, -1)
+        new_boards = new_boards.reshape(len(active), width * width, -1)
+
+        # The same board can come from adding queens in a different order: keep only its best rated copy
+        for i in range(len(active)):
+            order = np.argsort(-new_values[i], kind="stable")
+            first = order[np.unique(new_boards[i, order], axis=0, return_index=True)[1]]
+            copy = np.ones(width * width, dtype=bool)
+            copy[first] = False
+            new_values[i, copy] = -np.inf
+
+        if judge != "path":
+            alive = new_values > -np.inf
+            new_scores = np.zeros((len(active), width * width, n, n), dtype=np.float32)
+            new_scores[alive], halt = queen_scores(model, new_boards[alive], steps_per_run, batch_size, device)
+            steps_used[active] += alive.sum(-1) * steps_per_run
+            puzzles = np.repeat(inputs[active, None], width * width, 1)
+            new_values[alive] = judges(puzzles[alive], new_boards[alive], new_scores[alive], halt)[judge]
+
+        keep = np.argsort(-new_values, -1, kind="stable")[:, :width]
+        boards[active] = np.take_along_axis(new_boards, keep[..., None], 1)
+        values[active] = np.take_along_axis(new_values, keep, 1)
+        if judge != "path":  # the kept boards were already run, so reuse their scores next round
+            scores[active] = np.take_along_axis(new_scores, keep[..., None, None], 1)
+
+
+def report(results, steps_used, groups, title, out, inputs):
+    header = ["group", "puzzles"] + list(results)
+    rows = [[name, int(mask.sum())] + [f"{valid[mask].mean():.3f}" for valid in results.values()] for name, mask in groups.items()]
+    print(f"{title}\n")
+    print("".join(f"{h:>16}" for h in header))
+    for row in rows:
+        print("".join(f"{str(v):>16}" for v in row))
+    print("\nRecursion steps per puzzle: " + ", ".join(f"{k}: {used.mean():.0f}" for k, used in steps_used.items()))
+
+    with open(f"{out}.csv", "w", newline="") as f:
+        csv.writer(f).writerows([header] + rows)
+    np.savez(f"{out}.npz", inputs=inputs, **{f"valid {k}": v for k, v in results.items()},
+             **{f"steps used {k}": v for k, v in steps_used.items()})
+    print(f"\nSaved {out}.csv and .npz")
+
+
 def run_greedy(model, data_path, steps_list, batch_size, device, rng, checkpoint):
     inputs, groups = load_test_set(data_path)
 
     results, steps_used = {}, {}
     for steps in steps_list:
-        boards, steps_used[steps] = greedy(model, inputs, steps, batch_size, device)
+        boards, steps_used[f"greedy {steps}"] = greedy(model, inputs, steps, batch_size, device)
         results[f"greedy {steps}"] = solved(inputs, boards)
     results["random"] = solved(inputs, greedy(model, inputs, 0, batch_size, device, rng)[0])
 
-    header = ["group", "puzzles"] + list(results)
-    rows = [[name, int(mask.sum())] + [f"{valid[mask].mean():.3f}" for valid in results.values()] for name, mask in groups.items()]
-    print(f"Fraction of valid boards on {data_path}, greedy search (column = steps per model run)\n")
-    print("".join(f"{h:>16}" for h in header))
-    for row in rows:
-        print("".join(f"{str(v):>16}" for v in row))
-    print("\nRecursion steps per puzzle: " + ", ".join(f"greedy {s}: {used.mean():.0f}" for s, used in steps_used.items()))
+    title = f"Fraction of valid boards on {data_path}, greedy search (column = steps per model run)"
+    report(results, steps_used, groups, title, f"{checkpoint}_search_greedy", inputs)
 
-    out = f"{checkpoint}_search_greedy"
-    with open(f"{out}.csv", "w", newline="") as f:
-        csv.writer(f).writerows([header] + rows)
-    np.savez(f"{out}.npz", inputs=inputs, **{f"valid {k}": v for k, v in results.items()},
-             **{f"steps used greedy {k}": v for k, v in steps_used.items()})
-    print(f"\nSaved {out}.csv and .npz")
+
+def run_beam(model, data_path, widths, steps_per_run, judge, batch_size, device, checkpoint):
+    inputs, groups = load_test_set(data_path)
+
+    results, steps_used = {}, {}
+    for width in widths:
+        best, final, filled, steps_used[f"beam {width}"] = beam(model, inputs, width, steps_per_run, batch_size, device, judge)
+        results[f"beam {width}"] = solved(inputs, best)
+        valid = solved(np.repeat(inputs, width, 0), final.reshape(len(inputs) * width, -1)).reshape(len(inputs), width)
+        results[f"beam {width} any"] = (valid & filled).any(-1)
+
+    title = f"Fraction of valid boards on {data_path}, beam search rated by {judge}, {steps_per_run} steps per model run (column = width)"
+    report(results, steps_used, groups, title, f"{checkpoint}_search_beam_{judge.replace(' ', '_')}", inputs)
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--checkpoint", required=True)
-    parser.add_argument("--method", choices=["partial-check", "greedy"], required=True)
+    parser.add_argument("--method", choices=["partial-check", "greedy", "beam"], required=True)
     parser.add_argument("--steps-per-run", type=int, nargs="+", default=[4, 8, 16])
+    parser.add_argument("--width", type=int, nargs="+", default=[2, 4, 8])
+    parser.add_argument("--judge", default="path")
     parser.add_argument("--batch-size", type=int, default=100)
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
@@ -144,8 +269,10 @@ def main():
 
     if args.method == "partial-check":
         check_partial_boards(model, data_path, args.steps_per_run, args.batch_size, device, rng)
-    else:
+    elif args.method == "greedy":
         run_greedy(model, data_path, args.steps_per_run, args.batch_size, device, rng, args.checkpoint)
+    else:
+        run_beam(model, data_path, args.width, args.steps_per_run[0], args.judge, args.batch_size, device, args.checkpoint)
 
 
 if __name__ == "__main__":
