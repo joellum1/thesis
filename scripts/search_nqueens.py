@@ -208,6 +208,12 @@ def beam(model, inputs, width, steps_per_run, batch_size, device, judge="path"):
             scores[active] = np.take_along_axis(new_scores, keep[..., None, None], 1)
 
 
+def pick_by_halt(model, final, filled, steps_per_run, batch_size, device):
+    halt = np.full(filled.shape, -np.inf)
+    _, halt[filled] = queen_scores(model, final[filled], steps_per_run, batch_size, device)
+    return final[np.arange(len(final)), halt.argmax(-1)]
+
+
 def report(results, steps_used, groups, title, out, inputs):
     header = ["group", "puzzles"] + list(results)
     rows = [[name, int(mask.sum())] + [f"{valid[mask].mean():.3f}" for valid in results.values()] for name, mask in groups.items()]
@@ -234,21 +240,28 @@ def run_greedy(model, data_path, steps_list, batch_size, device, rng, checkpoint
     results["random"] = solved(inputs, greedy(model, inputs, 0, batch_size, device, rng)[0])
 
     title = f"Fraction of valid boards on {data_path}, greedy search (column = steps per model run)"
-    report(results, steps_used, groups, title, f"{checkpoint}_search_greedy", inputs)
+    output = f"{checkpoint}_search_greedy"
+    report(results, steps_used, groups, title, output, inputs)
 
 
-def run_beam(model, data_path, widths, steps_per_run, judge, batch_size, device, checkpoint):
+def run_beam(model, data_path, widths, steps_per_run, judge, halt_pick, batch_size, device, checkpoint):
     inputs, groups = load_test_set(data_path)
 
     results, steps_used = {}, {}
     for width in widths:
         best, final, filled, steps_used[f"beam {width}"] = beam(model, inputs, width, steps_per_run, batch_size, device, judge)
         results[f"beam {width}"] = solved(inputs, best)
+
+        if halt_pick:
+            results[f"beam {width} by halt"] = solved(inputs, pick_by_halt(model, final, filled, steps_per_run, batch_size, device))
+            steps_used[f"beam {width} by halt"] = steps_used[f"beam {width}"] + filled.sum(-1) * steps_per_run
+        
         valid = solved(np.repeat(inputs, width, 0), final.reshape(len(inputs) * width, -1)).reshape(len(inputs), width)
         results[f"beam {width} any"] = (valid & filled).any(-1)
 
     title = f"Fraction of valid boards on {data_path}, beam search rated by {judge}, {steps_per_run} steps per model run (column = width)"
-    report(results, steps_used, groups, title, f"{checkpoint}_search_beam_{judge.replace(' ', '_')}", inputs)
+    output = f"{checkpoint}_search_beam_{judge.replace(' ', '_')}" + ("_halt" if halt_pick else "")
+    report(results, steps_used, groups, title, output, inputs)
 
 
 def main():
@@ -258,6 +271,7 @@ def main():
     parser.add_argument("--steps-per-run", type=int, nargs="+", default=[4, 8, 16])
     parser.add_argument("--width", type=int, nargs="+", default=[2, 4, 8])
     parser.add_argument("--judge", default="path", choices=["path", "halt score", "mean row confidence", "weakest row confidence", "rows the model fills", "added queens' score"])
+    parser.add_argument("--halt-pick", action="store_true")
     parser.add_argument("--batch-size", type=int, default=100)
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
@@ -272,7 +286,7 @@ def main():
     elif args.method == "greedy":
         run_greedy(model, data_path, args.steps_per_run, args.batch_size, device, rng, args.checkpoint)
     else:
-        run_beam(model, data_path, args.width, args.steps_per_run[0], args.judge, args.batch_size, device, args.checkpoint)
+        run_beam(model, data_path, args.width, args.steps_per_run[0], args.judge, args.halt_pick, args.batch_size, device, args.checkpoint)
 
 
 if __name__ == "__main__":
