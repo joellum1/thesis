@@ -21,17 +21,17 @@ from evaluators.nqueens_utils import batch_verify_nqueens, decode_rows, rows_to_
 from scripts.analyse_nqueens import load_model
 
 
-def load_puzzles(data_path):
-    folder = os.path.join(data_path, "test")
+def load_puzzles(data_path, split="test"):
+    folder = os.path.join(data_path, split)
     inputs = np.load(os.path.join(folder, "all__inputs.npy")).astype(np.int32)
     labels = np.load(os.path.join(folder, "all__labels.npy")).astype(np.int32)
     return inputs, labels
 
 
 @torch.inference_mode()
-def logits_at_step(model, inputs, step, batch_size, device):
+def logits_at_step(model, inputs, step, batch_size, device, return_features=False):
     """The model's output logits (puzzles, cells, tokens) after 'step' recursion steps and its halt logits (puzzles,)."""
-    all_logits, all_halts = [], []
+    all_logits, all_halts, all_features = [], [], []
     for start in range(0, len(inputs), batch_size):
         batch_inputs = torch.from_numpy(inputs[start:start + batch_size]).to(device)
         batch = {
@@ -43,8 +43,15 @@ def logits_at_step(model, inputs, step, batch_size, device):
 
         for _ in range(step):
             carry, logits, (halt, _) = model.inner(carry, batch)
+
         all_logits.append(logits.float().cpu().numpy())
         all_halts.append(halt.float().cpu().numpy())
+        if return_features:
+            all_features.append(carry.z_H[:,0].float().cpu().numpy())
+
+    if return_features:
+        return np.concatenate(all_logits), np.concatenate(all_halts), np.concatenate(all_features)
+    
     return np.concatenate(all_logits), np.concatenate(all_halts)
 
 

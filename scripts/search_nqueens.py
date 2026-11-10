@@ -43,13 +43,14 @@ def add_right_queens(inputs, labels, how_many, rng):
 
 
 def add_wrong_queen(inputs, labels, rng):
-    """Adds one queen in a row without one, in a cell no given queen attacks but that is not in the solution."""
+    """Adds one queen in a row without one, in a cell that is not in the solution (unattacked if possible, otherwise any)"""
     n = int(inputs.shape[1] ** 0.5)
-    wrong = legal_cells(inputs, n) & rows_to_fill(inputs, n)[:, :, None]
-    wrong = wrong.reshape(len(inputs), -1) & (labels != Token.QUEEN)
+    wrong = np.repeat(rows_to_fill(inputs, n), n, -1) & (labels != Token.QUEEN)
+    unattacked = wrong & legal_cells(inputs, n).reshape(len(inputs), -1)
     boards = inputs.copy()
     for i in range(len(boards)):
-        boards[i, rng.choice(np.flatnonzero(wrong[i]))] = Token.QUEEN
+        cells = unattacked[i] if unattacked[i].any() else wrong[i]
+        boards[i, rng.choice(np.flatnonzero(cells))] = Token.QUEEN
     return boards
 
 
