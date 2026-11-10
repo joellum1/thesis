@@ -1,7 +1,7 @@
 #!/bin/bash
 #PBS -N search_nqueens_beamhalt
 #PBS -l select=1:ncpus=4:ngpus=1:mem=46gb:gpu_model=H200
-#PBS -l walltime=06:00:00
+#PBS -l walltime=04:00:00
 #PBS -j oe
 
 cd $PBS_O_WORKDIR

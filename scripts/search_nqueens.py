@@ -258,6 +258,8 @@ def run_beam(model, data_path, widths, steps_per_run, judge, halt_pick, batch_si
         
         valid = solved(np.repeat(inputs, width, 0), final.reshape(len(inputs) * width, -1)).reshape(len(inputs), width)
         results[f"beam {width} any"] = (valid & filled).any(-1)
+        if halt_pick: 
+            results[f"beam {width} random"] = (valid & filled).sum(-1) / filled.sum(-1)
 
     title = f"Fraction of valid boards on {data_path}, beam search rated by {judge}, {steps_per_run} steps per model run (column = width)"
     output = f"{checkpoint}_search_beam_{judge.replace(' ', '_')}" + ("_halt" if halt_pick else "")
