@@ -1,0 +1,15 @@
+#!/bin/bash
+#PBS -N analyse_nqueens_matched
+#PBS -l select=1:ncpus=4:ngpus=1:mem=46gb:gpu_model=H200
+#PBS -l walltime=02:00:00
+#PBS -j oe
+
+cd $PBS_O_WORKDIR
+module load python/3.11.3 cuda/12.5.0
+source .venv/bin/activate
+
+for run in Nqueens-16-ACT-torch/trm_nqueens16 Nqueens-24-ACT-torch/trm_nqueens_24 Nqueens-30-ACT-torch/trm_nqueens_30; do
+    checkpoint=$(ls -v checkpoints/$run/step_* | grep -E 'step_[0-9]+$' | tail -1)
+    echo "=== $checkpoint (row reading, matched steps)"
+    python -m scripts.analyse_nqueens --checkpoint $checkpoint --reading row --steps 16 64 128 192 256 512 704
+done

@@ -142,10 +142,10 @@ def main():
     print(f"Solved at some step but not at step {args.steps[-1]}: {solved_then_lost.mean():.3f}")
 
     # Save the table, the raw results and a plot next to the checkpoint
-    out = f"{args.checkpoint}_analysis_{args.reading}"
+    out = f"{args.checkpoint}_analysis_{args.reading}_to_step_{args.steps[-1]}"
     with open(f"{out}.csv", "w", newline="") as f:
         csv.writer(f).writerows([header] + rows)
-    np.savez(f"{args.checkpoint}.npz", valid=valid, steps=np.array(args.steps), inputs=inputs)
+    np.savez(f"{out}.npz", valid=valid, steps=np.array(args.steps), inputs=inputs)
 
     fig, ax = plt.subplots(figsize=(6, 4))
     for name, mask in groups.items():
