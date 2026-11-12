@@ -397,7 +397,7 @@ def run_mcts(model, data_path, simulations_list, children, exploration, steps_pe
             results[f"{name} any"][i] = valid.any()
 
     title = f"Fraction of valid boards on {data_path}, MCTS with {children} children per board, exploration {exploration:g}, {steps_per_run} steps per model run (column = simulations per queen)"
-    report(results, steps_used, groups, title, f"{checkpoint}_search_mcts_explore_{exploration:g}", inputs)
+    report(results, steps_used, groups, title, f"{checkpoint}_search_mcts_explore_{exploration:g}_to_{simulations_list[-1]}", inputs)
 
 
 def main():
