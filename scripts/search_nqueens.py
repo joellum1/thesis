@@ -5,6 +5,7 @@ Methods
     partial-check: adds queen (either a correct one from stored solution or an incorrect one) and check whether model continues or halts on wrong queen
     greedy: adds queen to the row (without an existing queen) that it is most confident about
     beam: keeps the best few boards per puzzle
+    mcts: tree search (model's queen scores guides search, and trained judge evaluates board state)
 
 Usage:
     python -m scripts.search_nqueens --checkpoint checkpoints/<project>/<run>/step_N --method greedy
@@ -209,6 +210,113 @@ def beam(model, inputs, width, steps_per_run, batch_size, device, judge="path"):
             scores[active] = np.take_along_axis(new_scores, keep[..., None, None], 1)
 
 
+class Node:
+    """A board in the search tree"""
+
+    def __init__(self, parent, cell, prior):
+        self.parent = parent
+        self.cell = cell    # position of new queen
+        self.prior = prior  # model confidence of new queen
+        self.board = None
+        self.value = None   # judge confidence that this board can be solved
+        self.children = []
+        self.visits = 0
+        self.value_sum = 0.0
+
+    def child_score(self, child, exploration):
+        """Potential of a child"""
+        q = child.value_sum / child.visits if child.visits else self.value_sum / self.visits
+        return q + exploration * child.prior * np.sqrt(self.visits) / (1 + child.visits)
+
+
+def evaluate(model, puzzles, nodes, cache, children, steps_per_run, batch_size, device):
+    """
+    Runs the model on each node's board, unless that puzzle has already seen the same board (same queens, different order).
+    Sets each node's value and makes children for its 'children' highest-scoring cells.
+    Returns how many model runs were needed per node.
+    """
+    for node in nodes:
+        if node.board is None:
+            node.board = node.parent.board.copy()
+            node.board[node.cell] = Token.QUEEN
+    keys = [np.flatnonzero(node.board == Token.QUEEN).tobytes() for node in nodes]
+    new = [j for j, (i, key) in enumerate(zip(puzzles, keys)) if key not in cache[i]]
+
+    if new:
+        boards = np.stack([nodes[j].board for j in new])
+        scores, halt = queen_scores(model, boards, steps_per_run, batch_size, device)
+        n = scores.shape[-1]
+        to_fill = rows_to_fill(boards, n)[:, :, None]
+        cell_scores = np.where(to_fill, scores, -np.inf).reshape(len(new), -1)
+        priors = torch.softmax(torch.from_numpy(cell_scores), -1).numpy()
+        cells = np.argsort(-cell_scores, -1, kind="stable")[:, :children]
+        for row, j in enumerate(new):
+            cells_j = cells[row][cell_scores[row, cells[row]] > -np.inf] if to_fill[row].any() else []
+            prior_j = priors[row, cells_j] / priors[row, cells_j].sum() if len(cells_j) else []
+            cache[puzzles[j]][keys[j]] = (1 / (1 + np.exp(-halt[row])), list(zip(cells_j, prior_j)))
+
+    for node, i, key in zip(nodes, puzzles, keys):
+        node.value, offers = cache[i][key]
+        node.children = [Node(node, cell, prior) for cell, prior in offers]
+    runs = np.zeros(len(nodes), dtype=np.int64)
+    runs[new] = 1
+    return runs
+
+
+def mcts(model, inputs, simulations, children, steps_per_run, batch_size, device, exploration=1.0):
+    """
+    Places one queen at a time. Before each, look ahead 'simulations' times before deciding. 
+
+    Each simulation involves picking the child with the best score until it reaches an unseen board
+    which gets rated and adds that value to every board that led up to it.
+
+    Queen gets placed on the board that was searched the most.
+
+    Returns the finished boards, every finished board the search rated and its value per puzzle,
+    and the recursion steps used on each puzzle.
+    """
+    puzzles = list(range(len(inputs)))
+    cache = [{} for _ in puzzles]
+    roots = [Node(None, None, 1.0) for _ in puzzles]
+    for root, board in zip(roots, inputs):
+        root.board = board.copy()
+    steps_used = evaluate(model, puzzles, roots, cache, children, steps_per_run, batch_size, device) * steps_per_run
+    for root in roots:
+        root.visits, root.value_sum = 1, root.value
+
+    while True:
+        active = [i for i in puzzles if roots[i].children]
+        if not active:
+            break
+
+        for _ in range(simulations):
+            paths = []
+            for i in active:
+                path = [roots[i]]
+                while path[-1].children:
+                    node = path[-1]
+                    path.append(max(node.children, key=lambda child: node.child_score(child, exploration)))
+                paths.append(path)
+
+            # Leaves the model has not run on yet (a finished board that was rated before is reused)
+            todo = [j for j, path in enumerate(paths) if path[-1].value is None]
+            runs = evaluate(model, [active[j] for j in todo], [paths[j][-1] for j in todo], cache, children, steps_per_run, batch_size, device)
+            steps_used[[active[j] for j in todo]] += runs * steps_per_run
+
+            for path in paths:
+                for node in path:
+                    node.visits += 1
+                    node.value_sum += path[-1].value
+
+        for i in active:
+            roots[i] = max(roots[i].children, key=lambda child: child.visits)
+            roots[i].parent = None  # lets the rest of the old tree be freed
+
+    finished = [[(value, np.frombuffer(key, dtype=np.int64)) for key, (value, offers) in cache[i].items() if not offers]
+                for i in puzzles]
+    return np.stack([root.board for root in roots]), finished, steps_used
+
+
 def pick_by_halt(model, final, filled, steps_per_run, batch_size, device):
     halt = np.full(filled.shape, -np.inf)
     _, halt[filled] = queen_scores(model, final[filled], steps_per_run, batch_size, device)
@@ -267,14 +375,40 @@ def run_beam(model, data_path, widths, steps_per_run, judge, halt_pick, batch_si
     report(results, steps_used, groups, title, output, inputs)
 
 
+def run_mcts(model, data_path, simulations_list, children, steps_per_run, batch_size, device, checkpoint):
+    inputs, groups = load_test_set(data_path)
+
+    results, steps_used = {}, {}
+    for simulations in simulations_list:
+        name = f"mcts {simulations}"
+        boards, finished, steps_used[name] = mcts(model, inputs, simulations, children, steps_per_run, batch_size, device)
+        results[name] = solved(inputs, boards)
+
+        # Every finished board the search rated: is the best rated one valid, and is any of them valid?
+        results[f"{name} best"] = np.zeros(len(inputs), dtype=bool)
+        results[f"{name} any"] = np.zeros(len(inputs), dtype=bool)
+        for i, rated in enumerate(finished):
+            seen = np.repeat(inputs[i:i + 1], len(rated), 0)
+            for row, (_, queens) in enumerate(rated):
+                seen[row, queens] = Token.QUEEN
+            valid = solved(np.repeat(inputs[i:i + 1], len(rated), 0), seen)
+            results[f"{name} best"][i] = valid[np.argmax([value for value, _ in rated])]
+            results[f"{name} any"][i] = valid.any()
+
+    title = f"Fraction of valid boards on {data_path}, MCTS with {children} children per board, {steps_per_run} steps per model run (column = simulations per queen)"
+    report(results, steps_used, groups, title, f"{checkpoint}_search_mcts", inputs)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--checkpoint", required=True)
-    parser.add_argument("--method", choices=["partial-check", "greedy", "beam"], required=True)
+    parser.add_argument("--method", choices=["partial-check", "greedy", "beam", "mcts"], required=True)
     parser.add_argument("--steps-per-run", type=int, nargs="+", default=[4, 8, 16])
     parser.add_argument("--width", type=int, nargs="+", default=[2, 4, 8])
     parser.add_argument("--judge", default="path", choices=["path", "halt score", "mean row confidence", "weakest row confidence", "rows the model fills", "added queens' score"])
     parser.add_argument("--halt-pick", action="store_true")
+    parser.add_argument("--simulations", type=int, nargs="+", default=[4, 8, 16])
+    parser.add_argument("--children", type=int, default=8)
     parser.add_argument("--batch-size", type=int, default=100)
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
@@ -288,9 +422,10 @@ def main():
         check_partial_boards(model, data_path, args.steps_per_run, args.batch_size, device, rng)
     elif args.method == "greedy":
         run_greedy(model, data_path, args.steps_per_run, args.batch_size, device, rng, args.checkpoint)
-    else:
+    elif args.method == "beam":
         run_beam(model, data_path, args.width, args.steps_per_run[0], args.judge, args.halt_pick, args.batch_size, device, args.checkpoint)
-
+    else:
+        run_mcts(model, data_path, args.simulations, args.children, args.steps_per_run[0], args.batch_size, device, args.checkpoint)
 
 if __name__ == "__main__":
     main()
