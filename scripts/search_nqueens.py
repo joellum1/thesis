@@ -375,14 +375,15 @@ def run_beam(model, data_path, widths, steps_per_run, judge, halt_pick, batch_si
     report(results, steps_used, groups, title, output, inputs)
 
 
-def run_mcts(model, data_path, simulations_list, children, steps_per_run, batch_size, device, checkpoint):
+def run_mcts(model, data_path, simulations_list, children, exploration, steps_per_run, batch_size, device, checkpoint):
     inputs, groups = load_test_set(data_path)
 
     results, steps_used = {}, {}
     for simulations in simulations_list:
         name = f"mcts {simulations}"
-        boards, finished, steps_used[name] = mcts(model, inputs, simulations, children, steps_per_run, batch_size, device)
+        boards, finished, steps_used[name] = mcts(model, inputs, simulations, children, steps_per_run, batch_size, device, exploration)
         results[name] = solved(inputs, boards)
+        print(f"{name}: {np.mean([len(rated) for rated in finished]):.1f} finished boards rated per puzzle")
 
         # Every finished board the search rated: is the best rated one valid, and is any of them valid?
         results[f"{name} best"] = np.zeros(len(inputs), dtype=bool)
@@ -395,8 +396,8 @@ def run_mcts(model, data_path, simulations_list, children, steps_per_run, batch_
             results[f"{name} best"][i] = valid[np.argmax([value for value, _ in rated])]
             results[f"{name} any"][i] = valid.any()
 
-    title = f"Fraction of valid boards on {data_path}, MCTS with {children} children per board, {steps_per_run} steps per model run (column = simulations per queen)"
-    report(results, steps_used, groups, title, f"{checkpoint}_search_mcts", inputs)
+    title = f"Fraction of valid boards on {data_path}, MCTS with {children} children per board, exploration {exploration:g}, {steps_per_run} steps per model run (column = simulations per queen)"
+    report(results, steps_used, groups, title, f"{checkpoint}_search_mcts_explore_{exploration:g}", inputs)
 
 
 def main():
@@ -409,6 +410,7 @@ def main():
     parser.add_argument("--halt-pick", action="store_true")
     parser.add_argument("--simulations", type=int, nargs="+", default=[4, 8, 16])
     parser.add_argument("--children", type=int, default=8)
+    parser.add_argument("--exploration", type=float, default=1.0)
     parser.add_argument("--batch-size", type=int, default=100)
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
@@ -425,7 +427,7 @@ def main():
     elif args.method == "beam":
         run_beam(model, data_path, args.width, args.steps_per_run[0], args.judge, args.halt_pick, args.batch_size, device, args.checkpoint)
     else:
-        run_mcts(model, data_path, args.simulations, args.children, args.steps_per_run[0], args.batch_size, device, args.checkpoint)
+        run_mcts(model, data_path, args.simulations, args.children, args.exploration, args.steps_per_run[0], args.batch_size, device, args.checkpoint)
 
 if __name__ == "__main__":
     main()
