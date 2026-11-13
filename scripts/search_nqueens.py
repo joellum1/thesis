@@ -229,7 +229,7 @@ class Node:
         return q + exploration * child.prior * np.sqrt(self.visits) / (1 + child.visits)
 
 
-def evaluate(model, puzzles, nodes, cache, children, steps_per_run, batch_size, device):
+def evaluate(model, puzzles, nodes, cache, children, steps_per_run, batch_size, device, uniform_priors=False):
     """
     Runs the model on each node's board, unless that puzzle has already seen the same board (same queens, different order).
     Sets each node's value and makes children for its 'children' highest-scoring cells.
@@ -252,7 +252,11 @@ def evaluate(model, puzzles, nodes, cache, children, steps_per_run, batch_size, 
         cells = np.argsort(-cell_scores, -1, kind="stable")[:, :children]
         for row, j in enumerate(new):
             cells_j = cells[row][cell_scores[row, cells[row]] > -np.inf] if to_fill[row].any() else []
+
             prior_j = priors[row, cells_j] / priors[row, cells_j].sum() if len(cells_j) else []
+            if uniform_priors and len(cells_j):
+                prior_j = np.full(len(cells_j), 1 / len(cells_j))
+
             cache[puzzles[j]][keys[j]] = (1 / (1 + np.exp(-halt[row])), list(zip(cells_j, prior_j)))
 
     for node, i, key in zip(nodes, puzzles, keys):
@@ -263,7 +267,7 @@ def evaluate(model, puzzles, nodes, cache, children, steps_per_run, batch_size, 
     return runs
 
 
-def mcts(model, inputs, simulations, children, steps_per_run, batch_size, device, exploration=1.0):
+def mcts(model, inputs, simulations, children, steps_per_run, batch_size, device, exploration=1.0, uniform_priors=False):
     """
     Places one queen at a time. Before each, look ahead 'simulations' times before deciding. 
 
@@ -280,7 +284,7 @@ def mcts(model, inputs, simulations, children, steps_per_run, batch_size, device
     roots = [Node(None, None, 1.0) for _ in puzzles]
     for root, board in zip(roots, inputs):
         root.board = board.copy()
-    steps_used = evaluate(model, puzzles, roots, cache, children, steps_per_run, batch_size, device) * steps_per_run
+    steps_used = evaluate(model, puzzles, roots, cache, children, steps_per_run, batch_size, device, uniform_priors) * steps_per_run
     for root in roots:
         root.visits, root.value_sum = 1, root.value
 
@@ -300,7 +304,7 @@ def mcts(model, inputs, simulations, children, steps_per_run, batch_size, device
 
             # Leaves the model has not run on yet (a finished board that was rated before is reused)
             todo = [j for j, path in enumerate(paths) if path[-1].value is None]
-            runs = evaluate(model, [active[j] for j in todo], [paths[j][-1] for j in todo], cache, children, steps_per_run, batch_size, device)
+            runs = evaluate(model, [active[j] for j in todo], [paths[j][-1] for j in todo], cache, children, steps_per_run, batch_size, device, uniform_priors)
             steps_used[[active[j] for j in todo]] += runs * steps_per_run
 
             for path in paths:
@@ -375,13 +379,13 @@ def run_beam(model, data_path, widths, steps_per_run, judge, halt_pick, batch_si
     report(results, steps_used, groups, title, output, inputs)
 
 
-def run_mcts(model, data_path, simulations_list, children, exploration, steps_per_run, batch_size, device, checkpoint):
+def run_mcts(model, data_path, simulations_list, children, exploration, uniform_priors, steps_per_run, batch_size, device, checkpoint):
     inputs, groups = load_test_set(data_path)
 
     results, steps_used = {}, {}
     for simulations in simulations_list:
         name = f"mcts {simulations}"
-        boards, finished, steps_used[name] = mcts(model, inputs, simulations, children, steps_per_run, batch_size, device, exploration)
+        boards, finished, steps_used[name] = mcts(model, inputs, simulations, children, steps_per_run, batch_size, device, exploration, uniform_priors)
         results[name] = solved(inputs, boards)
         print(f"{name}: {np.mean([len(rated) for rated in finished]):.1f} finished boards rated per puzzle")
 
@@ -396,8 +400,9 @@ def run_mcts(model, data_path, simulations_list, children, exploration, steps_pe
             results[f"{name} best"][i] = valid[np.argmax([value for value, _ in rated])]
             results[f"{name} any"][i] = valid.any()
 
-    title = f"Fraction of valid boards on {data_path}, MCTS with {children} children per board, exploration {exploration:g}, {steps_per_run} steps per model run (column = simulations per queen)"
-    report(results, steps_used, groups, title, f"{checkpoint}_search_mcts_explore_{exploration:g}_to_{simulations_list[-1]}", inputs)
+    title = f"Fraction of valid boards on {data_path}, MCTS with {children} children per board, exploration {exploration:g}{', uniform priors' if uniform_priors else ''}, {steps_per_run} steps per model run (column = simulations per queen)"
+    output = f"{checkpoint}_search_mcts_explore_{exploration:g}_to_{simulations_list[-1]}" + ("_uniform_priors" if uniform_priors else "")
+    report(results, steps_used, groups, title, output, inputs)
 
 
 def main():
@@ -411,6 +416,7 @@ def main():
     parser.add_argument("--simulations", type=int, nargs="+", default=[4, 8, 16])
     parser.add_argument("--children", type=int, default=8)
     parser.add_argument("--exploration", type=float, default=1.0)
+    parser.add_argument("--uniform-priors", action="store_true")
     parser.add_argument("--batch-size", type=int, default=100)
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
@@ -427,7 +433,7 @@ def main():
     elif args.method == "beam":
         run_beam(model, data_path, args.width, args.steps_per_run[0], args.judge, args.halt_pick, args.batch_size, device, args.checkpoint)
     else:
-        run_mcts(model, data_path, args.simulations, args.children, args.exploration, args.steps_per_run[0], args.batch_size, device, args.checkpoint)
+        run_mcts(model, data_path, args.simulations, args.children, args.exploration, args.uniform_priors, args.steps_per_run[0], args.batch_size, device, args.checkpoint)
 
 if __name__ == "__main__":
     main()
