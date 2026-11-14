@@ -1,0 +1,32 @@
+#!/bin/bash
+#PBS -N search_nqueens_unseen
+#PBS -l select=1:ncpus=4:ngpus=1:mem=46gb:gpu_model=H200
+#PBS -l walltime=08:00:00
+#PBS -j oe
+
+cd $PBS_O_WORKDIR
+module load python/3.11.3 cuda/12.5.0
+source .venv/bin/activate
+
+for run in Nqueens-16-ACT-torch/trm_nqueens16 Nqueens-24-ACT-torch/trm_nqueens_24 Nqueens-30-ACT-torch/trm_nqueens_30; do
+    size=$(echo $run | cut -d- -f2)
+    unseen=data/nqueens-$size-unseen
+    checkpoint=$(ls -v checkpoints/$run/step_* | grep -E 'step_[0-9]+$' | tail -1)
+
+    if [ ! -d $unseen ]; then
+        echo "=== building $unseen"
+        python dataset/build_nqueens_unseen_dataset.py --data-dir data/nqueens-$size --output-dir $unseen
+    fi
+
+    echo "=== $checkpoint on $unseen (recursion only)"
+    python -m scripts.analyse_nqueens --checkpoint $checkpoint --reading row --steps 16 64 192 704 --data-path $unseen
+
+    echo "=== $checkpoint on $unseen (greedy)"
+    python -m scripts.search_nqueens --checkpoint $checkpoint --method greedy --steps-per-run 4 --data-path $unseen
+
+    echo "=== ${checkpoint}_judge on $unseen (beam ranked by judge)"
+    python -m scripts.search_nqueens --checkpoint ${checkpoint}_judge --method beam --judge "halt score" --halt-pick --width 2 4 --steps-per-run 4 --batch-size 400 --data-path $unseen
+
+    echo "=== ${checkpoint}_judge on $unseen (mcts)"
+    python -m scripts.search_nqueens --checkpoint ${checkpoint}_judge --method mcts --simulations 16 64 256 --children 8 --exploration 1 --steps-per-run 4 --batch-size 400 --data-path $unseen
+done

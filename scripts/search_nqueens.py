@@ -13,6 +13,7 @@ Usage:
 
 import argparse
 import csv
+import os
 
 import numpy as np
 import torch
@@ -343,7 +344,7 @@ def report(results, steps_used, groups, title, out, inputs):
     print(f"\nSaved {out}.csv and .npz")
 
 
-def run_greedy(model, data_path, steps_list, batch_size, device, rng, checkpoint):
+def run_greedy(model, data_path, steps_list, batch_size, device, rng, checkpoint, suffix=""):
     inputs, groups = load_test_set(data_path)
 
     results, steps_used = {}, {}
@@ -354,10 +355,10 @@ def run_greedy(model, data_path, steps_list, batch_size, device, rng, checkpoint
 
     title = f"Fraction of valid boards on {data_path}, greedy search (column = steps per model run)"
     output = f"{checkpoint}_search_greedy"
-    report(results, steps_used, groups, title, output, inputs)
+    report(results, steps_used, groups, title, output + suffix, inputs)
 
 
-def run_beam(model, data_path, widths, steps_per_run, judge, halt_pick, batch_size, device, checkpoint):
+def run_beam(model, data_path, widths, steps_per_run, judge, halt_pick, batch_size, device, checkpoint, suffix=""):
     inputs, groups = load_test_set(data_path)
 
     results, steps_used = {}, {}
@@ -376,10 +377,10 @@ def run_beam(model, data_path, widths, steps_per_run, judge, halt_pick, batch_si
 
     title = f"Fraction of valid boards on {data_path}, beam search rated by {judge}, {steps_per_run} steps per model run (column = width)"
     output = f"{checkpoint}_search_beam_{judge.replace(' ', '_')}" + ("_halt" if halt_pick else "")
-    report(results, steps_used, groups, title, output, inputs)
+    report(results, steps_used, groups, title, output + suffix, inputs)
 
 
-def run_mcts(model, data_path, simulations_list, children, exploration, uniform_priors, steps_per_run, batch_size, device, checkpoint):
+def run_mcts(model, data_path, simulations_list, children, exploration, uniform_priors, steps_per_run, batch_size, device, checkpoint, suffix=""):
     inputs, groups = load_test_set(data_path)
 
     results, steps_used = {}, {}
@@ -402,7 +403,7 @@ def run_mcts(model, data_path, simulations_list, children, exploration, uniform_
 
     title = f"Fraction of valid boards on {data_path}, MCTS with {children} children per board, exploration {exploration:g}{', uniform priors' if uniform_priors else ''}, {steps_per_run} steps per model run (column = simulations per queen)"
     output = f"{checkpoint}_search_mcts_explore_{exploration:g}_to_{simulations_list[-1]}" + ("_uniform_priors" if uniform_priors else "")
-    report(results, steps_used, groups, title, output, inputs)
+    report(results, steps_used, groups, title, output + suffix, inputs)
 
 
 def main():
@@ -419,21 +420,23 @@ def main():
     parser.add_argument("--uniform-priors", action="store_true")
     parser.add_argument("--batch-size", type=int, default=100)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--data-path", default=None)    # test set to use instead of the existing one in that checkpoint's config
     args = parser.parse_args()
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model, config = load_model(args.checkpoint, device)
-    data_path = config["data_paths"][0]
+    data_path = args.data_path or config["data_paths"][0]
     rng = np.random.default_rng(args.seed)
+    suffix = f"_on_{os.path.basename(os.path.normpath(args.data_path))}" if args.data_path else ""
 
     if args.method == "partial-check":
         check_partial_boards(model, data_path, args.steps_per_run, args.batch_size, device, rng)
     elif args.method == "greedy":
-        run_greedy(model, data_path, args.steps_per_run, args.batch_size, device, rng, args.checkpoint)
+        run_greedy(model, data_path, args.steps_per_run, args.batch_size, device, rng, args.checkpoint, suffix)
     elif args.method == "beam":
-        run_beam(model, data_path, args.width, args.steps_per_run[0], args.judge, args.halt_pick, args.batch_size, device, args.checkpoint)
+        run_beam(model, data_path, args.width, args.steps_per_run[0], args.judge, args.halt_pick, args.batch_size, device, args.checkpoint, suffix)
     else:
-        run_mcts(model, data_path, args.simulations, args.children, args.exploration, args.uniform_priors, args.steps_per_run[0], args.batch_size, device, args.checkpoint)
+        run_mcts(model, data_path, args.simulations, args.children, args.exploration, args.uniform_priors, args.steps_per_run[0], args.batch_size, device, args.checkpoint, suffix)
 
 if __name__ == "__main__":
     main()

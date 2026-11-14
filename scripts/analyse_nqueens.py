@@ -119,11 +119,12 @@ def main():
     parser.add_argument("--steps", type=int, nargs="+", default=[1, 2, 4, 8, 16, 32, 64])
     parser.add_argument("--batch-size", type=int, default=100)
     parser.add_argument("--reading", choices=["cell", "row"], default="cell")
+    parser.add_argument("--data-path", default=None)    # test set to use instead of the existing one in that checkpoint's config
     args = parser.parse_args()
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model, config = load_model(args.checkpoint, device)
-    data_path = config["data_paths"][0]
+    data_path = args.data_path or config["data_paths"][0]
     training_steps = config["arch"]["halt_max_steps"]
 
     inputs, groups = load_test_set(data_path)
@@ -143,6 +144,8 @@ def main():
 
     # Save the table, the raw results and a plot next to the checkpoint
     out = f"{args.checkpoint}_analysis_{args.reading}_to_step_{args.steps[-1]}"
+    if args.data_path:
+        out += f"_on_{os.path.basename(os.path.normpath(args.data_path))}"
     with open(f"{out}.csv", "w", newline="") as f:
         csv.writer(f).writerows([header] + rows)
     np.savez(f"{out}.npz", valid=valid, steps=np.array(args.steps), inputs=inputs)
