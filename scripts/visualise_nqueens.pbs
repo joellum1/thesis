@@ -1,0 +1,14 @@
+#!/bin/bash
+#PBS -N visualise_nqueens
+#PBS -l select=1:ncpus=4:ngpus=1:mem=46gb:gpu_model=H200
+#PBS -l walltime=00:30:00
+#PBS -j oe
+
+cd $PBS_O_WORKDIR
+module load python/3.11.3 cuda/12.5.0
+source .venv/bin/activate
+
+checkpoint=$(ls -v checkpoints/Nqueens-16-ACT-torch/trm_nqueens16/step_* | grep -E 'step_[0-9]+$' | tail -1)
+for seed in 0 1 2 3 4; do
+    python -m scripts.visualise_nqueens --checkpoint $checkpoint --seed $seed --num-puzzles 6
+done
