@@ -39,10 +39,12 @@ def softmax_cross_entropy(logits, labels, ignore_index: int = -100):
 
 
 class ACTLossHead(nn.Module):
-    def __init__(self, model: nn.Module, loss_type: str):
+    def __init__(self, model: nn.Module, loss_type: str, data_path: Optional[str]):
         super().__init__()
         self.model = model
         self.loss_fn = globals()[loss_type]
+
+        self.is_nqueen = data_path is not None and "nqueen" in data_path.lower()
         
     def initial_carry(self, *args, **kwargs):
         return self.model.initial_carry(*args, **kwargs)  # type: ignore
@@ -67,8 +69,15 @@ class ACTLossHead(nn.Module):
             loss_counts = mask.sum(-1)
             loss_divisor = loss_counts.clamp_min(1).unsqueeze(-1)  # Avoid NaNs in division
 
+            preds = outputs["preds"]
+
             is_correct = mask & (torch.argmax(outputs["logits"], dim=-1) == labels)
             seq_is_correct = is_correct.sum(-1) == loss_counts
+            if self.is_nqueen:
+                # Any valid board is still counted as correct even if it is not the stored label
+                from evaluators.nqueens_utils import batch_verify_nqueens
+                inputs = new_carry.current_data["inputs"]
+                seq_is_correct = batch_verify_nqueens(inputs, preds)
             
             # Metrics (halted)
             valid_metrics = new_carry.halted & (loss_counts > 0)

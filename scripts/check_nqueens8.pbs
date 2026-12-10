@@ -1,0 +1,24 @@
+#!/bin/bash
+#PBS -N check_nqueens8
+#PBS -l select=1:ncpus=4:ngpus=1:mem=46gb:gpu_model=H200
+#PBS -l walltime=00:30:00
+#PBS -j oe
+
+cd $PBS_O_WORKDIR
+module load python/3.11.3 cuda/12.5.0
+source .venv/bin/activate
+
+python -c "
+import numpy as np
+from dataset.common import Token
+test = np.load('data/nqueens-8/test/all__inputs.npy')
+train = np.load('data/nqueens-8/train/all__inputs.npy')
+given = (test == Token.QUEEN).sum(1)
+print('train rows', len(train), '| test rows', len(test), '| unique test inputs', len(np.unique(test, axis=0)))
+print('given queens per test row', dict(zip(*np.unique(given, return_counts=True))))
+"
+
+# Solve rate over all test rows at 16 steps, for both candidate checkpoints
+for step in 42327 47030; do
+    python -m scripts.check_nqueens --checkpoint checkpoints/Nqueens-8-ACT-torch/trm_nqueens_8/step_$step
+done

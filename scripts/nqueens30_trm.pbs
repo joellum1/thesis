@@ -1,0 +1,22 @@
+#!/bin/bash
+#PBS -N nqueens30_trm
+#PBS -l select=1:ncpus=4:ngpus=1:mem=46gb:gpu_model=H200
+#PBS -l walltime=8:00:00
+#PBS -j oe
+
+cd $PBS_O_WORKDIR
+module load python/3.11.3 cuda/12.5.0
+source .venv/bin/activate
+
+python pretrain.py \
+arch=trm \
+seed=42 \
+global_batch_size=64 \
+data_paths="[data/nqueens-30]" \
+evaluators="[]" \
+epochs=400 eval_interval=40 \
+lr=1e-4 puzzle_emb_lr=1e-4 weight_decay=1.0 puzzle_emb_weight_decay=1.0 \
+arch.L_layers=2 \
+arch.H_cycles=3 arch.L_cycles=4 \
++run_name=trm_nqueens_30 ema=True \
+checkpoint_every_eval=True

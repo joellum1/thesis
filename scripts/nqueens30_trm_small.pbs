@@ -1,0 +1,27 @@
+#!/bin/bash
+#PBS -N nqueens30_trm_small
+#PBS -l select=1:ncpus=4:ngpus=1:mem=46gb
+#PBS -l walltime=1:00:00
+#PBS -j oe
+
+cd $PBS_O_WORKDIR
+module load python/3.11.3 cuda/12.5.0
+source .venv/bin/activate
+
+nvidia-smi --query-gpu=index,utilization.gpu,memory.used --format=csv,noheader -l 30 > gpu_$PBS_JOBID.csv &
+SMI_PID=$!
+
+python pretrain.py \
+arch=trm \
+seed=42 \
+global_batch_size=64 \
+data_paths="[data/nqueens-30]" \
+evaluators="[]" \
+epochs=10 eval_interval=5 \
+lr=1e-4 puzzle_emb_lr=1e-4 weight_decay=1.0 puzzle_emb_weight_decay=1.0 \
+arch.L_layers=2 \
+arch.H_cycles=3 arch.L_cycles=4 \
++run_name=trm_nqueens_30_small ema=True \
+checkpoint_every_eval=True
+
+kill $SMI_PID
